@@ -148,10 +148,18 @@ def connect(path: Path | str) -> Conn:
         conn.execute("ALTER TABLE notes ADD COLUMN full_summary_hash TEXT")
         conn.execute("UPDATE notes SET full_summary=summary, full_summary_hash=summary_hash, summary=NULL, "
                      "summary_hash=NULL WHERE summary IS NOT NULL")
+    fts_exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chunks_fts'").fetchone()
+    conn.execute("CREATE TABLE IF NOT EXISTS fts_migrations (name TEXT PRIMARY KEY)")
     try:
         conn.execute(FTS)
-        conn.fts = True
     except sqlite3.OperationalError:
         conn.fts = False
+        conn.execute("DELETE FROM fts_migrations WHERE name=?", ("content-index-v1",))
+    else:
+        migrated = conn.execute("SELECT 1 FROM fts_migrations WHERE name=?", ("content-index-v1",)).fetchone()
+        if not fts_exists or not migrated:
+            conn.execute("INSERT INTO chunks_fts(chunks_fts) VALUES('rebuild')")
+            conn.execute("INSERT OR IGNORE INTO fts_migrations(name) VALUES (?)", ("content-index-v1",))
+        conn.fts = True
     conn.commit()
     return conn
