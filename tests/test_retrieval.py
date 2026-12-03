@@ -1,3 +1,4 @@
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -5,10 +6,97 @@ from pathlib import Path
 from unittest.mock import patch
 
 from studybuddy import ingest, retrieval
-from studybuddy.db import connect
+from studybuddy.db import FTS, connect
 
 
 class RetrievalTest(unittest.TestCase):
+    def test_fts_rebuilds_material_indexed_without_fts(self):
+        for scenario in ("missing", "legacy_empty", "missing_after_migration"):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                courses = root / "courses"
+                material = courses / "network" / "material"
+                material.mkdir(parents=True)
+                lesson = material / "lesson.txt"
+                lesson.write_text("Routers forward network packets.", encoding="utf-8")
+                database = root / "study.db"
+                with closing(connect(database)) as conn:
+                    if not conn.fts:
+                        self.skipTest("SQLite FTS5 is unavailable")
+                    conn.execute("DROP TABLE chunks_fts")
+                    if scenario != "missing_after_migration":
+                        conn.execute("DROP TABLE IF EXISTS fts_migrations")
+                    conn.fts = False
+                    ingest.index_course(conn, courses, "network")
+                    self.assertTrue(retrieval.search(conn, "network", "routers"))
+                    if scenario == "legacy_empty":
+                        conn.execute(FTS)
+                        conn.commit()
+
+                with closing(connect(database)) as conn:
+                    self.assertTrue(conn.fts)
+                    self.assertEqual(ingest.index_course(conn, courses, "network")["skipped"], 1)
+                    self.assertEqual(retrieval.search(conn, "network", "routers")[0]["text"],
+                                     "Routers forward network packets.")
+                    self.assertEqual(retrieval.search(conn, "other", "routers"), [])
+                    lesson.write_text("Switches forward frames.", encoding="utf-8")
+                    self.assertEqual(ingest.index_course(conn, courses, "network")["updated"], 1)
+                    self.assertFalse(retrieval.search(conn, "network", "routers"))
+                    self.assertTrue(retrieval.search(conn, "network", "switches"))
+
+                with closing(connect(database)) as conn:
+                    self.assertTrue(retrieval.search(conn, "network", "switches"))
+                    lesson.unlink()
+                    self.assertEqual(ingest.index_course(conn, courses, "network")["removed"], 1)
+                    self.assertFalse(retrieval.search(conn, "network", "switches"))
+
+    def test_fts_rebuilds_after_existing_index_becomes_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            courses = root / "courses"
+            material = courses / "network" / "material"
+            material.mkdir(parents=True)
+            lesson = material / "lesson.txt"
+            lesson.write_text("Routers forward network packets.", encoding="utf-8")
+            database = root / "study.db"
+            with closing(connect(database)) as conn:
+                if not conn.fts:
+                    self.skipTest("SQLite FTS5 is unavailable")
+                ingest.index_course(conn, courses, "network")
+                self.assertTrue(retrieval.search(conn, "network", "routers"))
+
+            with patch("studybuddy.db.FTS", "CREATE VIRTUAL TABLE unavailable USING missing_module(text)"):
+                with closing(connect(database)) as conn:
+                    self.assertFalse(conn.fts)
+                    lesson.write_text("Switches forward frames.", encoding="utf-8")
+                    self.assertEqual(ingest.index_course(conn, courses, "network")["updated"], 1)
+                    self.assertTrue(retrieval.search(conn, "network", "switches"))
+
+            with closing(connect(database)) as conn:
+                self.assertTrue(conn.fts)
+                self.assertEqual(ingest.index_course(conn, courses, "network")["skipped"], 1)
+                self.assertFalse(retrieval.search(conn, "network", "routers"))
+                self.assertTrue(retrieval.search(conn, "network", "switches"))
+
+    def test_fts_migration_does_not_rebuild_on_every_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "study.db"
+            with closing(connect(database)) as conn:
+                if not conn.fts:
+                    self.skipTest("SQLite FTS5 is unavailable")
+            statements = []
+            sqlite_connect = sqlite3.connect
+
+            def traced_connect(*args, **kwargs):
+                conn = sqlite_connect(*args, **kwargs)
+                conn.set_trace_callback(statements.append)
+                return conn
+
+            with patch("studybuddy.db.sqlite3.connect", side_effect=traced_connect):
+                with closing(connect(database)) as conn:
+                    self.assertTrue(conn.fts)
+            self.assertFalse(any("VALUES('rebuild')" in statement for statement in statements))
+
     def test_split_preserves_whitespace_in_chunks(self):
         source = '    if ready:\n\tprint("two  spaces")\n\n\n    return result\n' * 3
         chunks = ingest.split(source, size=50, overlap=10)
