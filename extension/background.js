@@ -46,7 +46,10 @@ function sbExtract() {
     const big = st && parseFloat(st.fontSize) >= 18;
     return bold || big || /(^|[-_ ])(head|heading|title|subtitle)([-_ ]|$)/i.test(el.className || "");
   }
-  function push(kind, text) { text = clean(text); if (text) blocks.push({ kind, text }); }
+  function push(kind, text) {
+    text = kind === "pre" ? (text || "").replace(/\r\n?/g, "\n") : clean(text);
+    if (text.trim()) blocks.push({ kind, text });
+  }
 
   function visit(el) {
     if (skip(el)) return;
@@ -98,14 +101,20 @@ function sbExtract() {
   }
 
   const lines = [];
+  let previousKind = "";
   for (const b of blocks) {
-    if (b.kind === "h2") lines.push("", "## " + b.text.replace(/\n/g, " "), "");
-    else if (b.kind === "h3") lines.push("", "### " + b.text, "");
+    if (lines.length) lines.push((b.kind === previousKind && (b.kind === "li" || b.kind === "tr")) ? "\n" : "\n\n");
+    if (b.kind === "h2") lines.push("## " + b.text.replace(/\n/g, " "));
+    else if (b.kind === "h3") lines.push("### " + b.text);
     else if (b.kind === "li") lines.push("- " + b.text);
-    else if (b.kind === "tr") lines.push(b.text);
-    else lines.push(b.text, "");
+    else if (b.kind === "pre") {
+      const longest = (b.text.match(/`+/g) || []).reduce((length, run) => Math.max(length, run.length), 2);
+      const fence = "`".repeat(longest + 1);
+      lines.push(fence + "\n" + b.text + "\n" + fence);
+    } else lines.push(b.text);
+    previousKind = b.kind;
   }
-  const text = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const text = lines.join("");
   // Encoded blobs (tracking/captcha data) have almost no spaces — not lesson text.
   const words = text.split(/\s+/).length;
   if (text.length > 2000 && text.length / Math.max(1, words) > 25) return null;

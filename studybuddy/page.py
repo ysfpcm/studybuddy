@@ -68,17 +68,36 @@ def _is_junk_line(line: str) -> bool:
 
 def clean_text(text: str) -> str:
     """Strip platform chrome and encoded junk; drop repeated paragraphs (frames often duplicate content)."""
-    text = re.sub(r"[ \t ]+", " ", text or "")
     out, seen = [], set()
-    for para in re.split(r"\n\s*\n", text):
-        lines = [ln for ln in para.split("\n") if not _is_junk_line(ln)]
-        p = "\n".join(lines).strip()
-        if not p:
-            continue
-        if len(re.sub(r"\W+", "", p)) > 40 and p in seen:
-            continue
-        seen.add(p)
-        out.append(p)
+    lines, fence = [], None
+
+    def flush():
+        paragraph = "\n".join(lines)
+        lines.clear()
+        if not paragraph.strip():
+            return
+        if len(re.sub(r"\W+", "", paragraph)) > 40 and paragraph in seen:
+            return
+        seen.add(paragraph)
+        out.append(paragraph)
+
+    for line in (text or "").split("\n"):
+        if fence:
+            lines.append(line)
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + r"{" + str(len(fence)) + r",}[ \t]*", line):
+                flush()
+                fence = None
+        else:
+            opening = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            if opening:
+                flush()
+                fence = opening.group(1)
+                lines.append(line)
+            elif not line.strip():
+                flush()
+            elif not _is_junk_line(line):
+                lines.append(line)
+    flush()
     return "\n\n".join(out)[:MAX_STORED]
 
 

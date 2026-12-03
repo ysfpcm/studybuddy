@@ -20,6 +20,37 @@ async function readFrames(texts) {
 }
 
 async function main() {
+  const code = "def greet():\n    message = 'hello  world'\n\tprint(message)\n\n\n    return message";
+  const pre = {
+    tagName: "PRE", innerText: code, children: [], childNodes: [],
+    getAttribute: () => null, closest: () => null,
+  };
+  context.location = { hostname: "example.test", href: "https://example.test/lesson" };
+  context.document = {
+    title: "Programming", body: pre, querySelectorAll: () => [],
+  };
+  context.window = { getSelection: () => "" };
+  context.window.top = context.window;
+  const extracted = context.sbExtract();
+  assert.equal(extracted.text, "```\n" + code + "\n```", "preformatted code must retain whitespace");
+  pre.innerText = "    example with ``` inside\n\n    and an indented line";
+  assert.equal(context.sbExtract().text, "````\n" + pre.innerText + "\n````",
+    "a longer fence must protect backticks inside code");
+
+  function element(tagName, innerText, children = []) {
+    return { tagName, innerText, children, childNodes: children, nodeType: 1,
+      getAttribute: () => null, closest: () => null };
+  }
+  context.getComputedStyle = () => ({ display: "block", fontWeight: "400", fontSize: "12px" });
+  context.document.body = element("BODY", "", [
+    element("H2", "A code lesson"), element("P", "Run the example."),
+    element("PRE", code), element("LI", "First"), element("LI", "Second"),
+  ]);
+  const mixed = context.sbExtract();
+  assert.equal(mixed.text, "## A code lesson\n\nRun the example.\n\n```\n" + code +
+    "\n```\n\n- First\n- Second");
+  assert.equal((await readFrames([mixed.text])).text, mixed.text);
+
   const prefix = "A network connects devices and transmits data. ".repeat(30);
   const first = prefix + "Switches forward frames.";
   const second = prefix + "Routers forward packets.";
