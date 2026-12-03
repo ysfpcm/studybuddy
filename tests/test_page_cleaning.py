@@ -160,6 +160,33 @@ class PageCleaningTest(unittest.TestCase):
             saved, _ = page.save_to_course(Path(directory), "networking")
             self.assertIn(expected, saved.read_text(encoding="utf-8"))
 
+    def test_code_block_whitespace_survives_reading_and_saving(self):
+        code = ("def greet():\n"
+                "    message = 'hello  world'\n"
+                "\tprint(message)\n\n\n"
+                "Home\n"
+                + "x" * 140 + "\n"
+                "```\n"
+                "    return message")
+        text = "A programming lesson. " * 10 + "\n\n````\n" + code + "\n````"
+        page.clear()
+        self.addCleanup(page.clear)
+        page.set_page("https://example.test/lesson", "Programming", text)
+
+        self.assertEqual(page.read()["text"], text)
+        with tempfile.TemporaryDirectory() as directory:
+            saved, _ = page.save_to_course(Path(directory), "programming")
+            self.assertIn(text, saved.read_text(encoding="utf-8"))
+
+    def test_indented_unfenced_text_preserves_whitespace(self):
+        text = "    first  line\n\tsecond line\n\n    another  paragraph"
+        self.assertEqual(page.clean_text(text), text)
+
+    def test_junk_removal_and_deduplication_still_apply(self):
+        paragraph = "A network connects devices and transmits data reliably."
+        text = "Home\n\n" + paragraph + "\n\n" + paragraph + "\n\nPlay audio"
+        self.assertEqual(page.clean_text(text), paragraph)
+
     def test_focus_finds_content_inside_long_paragraph(self):
         page.clear()
         self.addCleanup(page.clear)
