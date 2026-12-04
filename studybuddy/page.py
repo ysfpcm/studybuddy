@@ -171,14 +171,14 @@ def _best_window(text: str, focus: str, size: int) -> tuple[str, int]:
         offsets.append(pos)
         pos += len(p) + 1
     scores = [sum(p.lower().count(w) for w in words) * (3 if p.startswith("#") else 1) for p in paras]
-    best_i, best_score = 0, -1
+    best_i, best_score, total, end = 0, -1, 0, 0
     for i in range(len(paras)):  # slide a window of paragraphs, keep the densest
-        total, j = 0, i
-        while j < len(paras) and offsets[j] - offsets[i] < size:
-            total += scores[j]
-            j += 1
+        while end < len(paras) and offsets[end] - offsets[i] < size:
+            total += scores[end]
+            end += 1
         if total > best_score:
             best_score, best_i = total, i
+        total -= scores[i]
     first_hit = next((k for k in range(best_i, len(paras)) if scores[k]), best_i)
     line = paras[first_hit].lower()
     matches = [line.find(word) for word in words]

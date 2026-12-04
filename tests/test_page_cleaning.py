@@ -205,6 +205,29 @@ class PageCleaningTest(unittest.TestCase):
         self.assertEqual(unmatched["showing_from_char"], 0)
         self.assertEqual(unmatched["text"], text[:page.TOOL_WINDOW])
 
+    def test_focus_handles_many_short_lines(self):
+        page.clear()
+        self.addCleanup(page.clear)
+        text = ("network\n" * 20000) + "routers forward packets\n"
+        page.set_page("https://example.test/lesson", "Networking", text)
+
+        result = page.read("routers")
+        self.assertTrue(result["truncated"])
+        self.assertGreater(result["showing_from_char"], 0)
+        self.assertIn("routers forward packets", result["text"])
+        self.assertLessEqual(len(result["text"]), page.TOOL_WINDOW)
+
+    def test_keyword_focus_prefers_dense_headings_and_first_tie(self):
+        text = "routers early\n" + "other text\n" * 8 + "## routers late\nrouters again\n"
+        result, start = page._best_window(text, "routers", 30)
+        self.assertGreater(start, 0)
+        self.assertIn("## routers late", result)
+
+        text = "routers start\n" + "other text\n" * 8 + "routers end\n"
+        result, start = page._best_window(text, "routers", 20)
+        self.assertEqual(start, 0)
+        self.assertIn("routers start", result)
+
     def test_focus_finds_exact_numbered_heading(self):
         page.clear()
         self.addCleanup(page.clear)
