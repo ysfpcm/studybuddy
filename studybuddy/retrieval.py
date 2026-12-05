@@ -10,7 +10,7 @@ _STOP = {"the", "a", "an", "i", "of", "to", "in", "is", "and", "or", "for", "on"
 
 
 def _terms(query: str) -> list[str]:
-    words = re.findall(r"[A-Za-z0-9_]+", query.lower())
+    words = re.findall(r"\w+", query.lower())
     return [w for w in words if w not in _STOP][:12]
 
 
@@ -26,13 +26,9 @@ def search(conn: Conn, course: str, query: str, k: int = 5) -> list[dict]:
             "WHERE chunks_fts MATCH ? AND c.course = ? ORDER BY score LIMIT ?",
             (match, course, k)).fetchall()
     else:
-        like = " + ".join(
-            "((' ' || lower(text) || ' ') GLOB ('*[^a-z0-9]' || ? || '[^a-z0-9]*'))"
-            if len(term) == 1 else "(instr(lower(text), ?) > 0)"
-            for term in terms
-        )
+        score = " + ".join("term_matches(text, ?)" for term in terms)
         rows = conn.execute(
-            f"SELECT path, locator, text, -({like}) AS score FROM chunks WHERE course = ? "
+            f"SELECT path, locator, text, -({score}) AS score FROM chunks WHERE course = ? "
             f"ORDER BY score LIMIT ?", (*terms, course, k)).fetchall()
         rows = [r for r in rows if r["score"] < 0]
     return [{"source": f"{r['path']} {r['locator']}".strip(), "text": r["text"]} for r in rows]
