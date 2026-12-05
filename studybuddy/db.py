@@ -1,6 +1,7 @@
 """SQLite storage: course material index (FTS5) + learner model."""
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -124,11 +125,19 @@ class Conn(sqlite3.Connection):
     fts: bool = False  # True when FTS5 is available; otherwise LIKE search
 
 
+def _term_matches(text: str, term: str) -> int:
+    text = text.lower()
+    if len(term) == 1:
+        return int(bool(re.search(rf"(?<![^\W_]){re.escape(term)}(?![^\W_])", text)))
+    return int(term in text)
+
+
 def connect(path: Path | str) -> Conn:
     if str(path) != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False, factory=Conn)
     conn.row_factory = sqlite3.Row
+    conn.create_function("term_matches", 2, _term_matches, deterministic=True)
     conn.executescript(SCHEMA)
     conn.executescript(NOTES_SCHEMA)
     cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)")}

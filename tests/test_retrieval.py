@@ -132,6 +132,31 @@ class RetrievalTest(unittest.TestCase):
         self.assertEqual(retrieval._terms("How do I use C++?"), ["use", "c"])
         self.assertEqual(retrieval._terms("How do I?"), [])
 
+    def test_unicode_search_with_fts_and_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            courses = Path(directory)
+            material = courses / "languages" / "material"
+            material.mkdir(parents=True)
+            (material / "lesson.txt").write_text("RÉSUMÉ, Straße and 東京. C++ pointers.", encoding="utf-8")
+            (material / "unrelated.txt").write_text("An éCé identifier.", encoding="utf-8")
+
+            with closing(connect(":memory:")) as conn:
+                ingest.index_course(conn, courses, "languages")
+                fts_available = conn.fts
+                for use_fts in (False, True):
+                    if use_fts and not fts_available:
+                        continue
+                    with self.subTest(use_fts=use_fts):
+                        conn.fts = use_fts
+                        for query in ("résumé", "STRAẞE", "東京", "C++"):
+                            with self.subTest(query=query):
+                                self.assertEqual(
+                                    [hit["source"] for hit in retrieval.search(conn, "languages", query)],
+                                    ["material/lesson.txt"])
+                        self.assertEqual(retrieval.search(conn, "languages", "résumé pointers", k=1)[0]["source"],
+                                         "material/lesson.txt")
+                        self.assertEqual(retrieval.search(conn, "other", "résumé"), [])
+
     def check_single_letter_search(self, use_fts):
         with tempfile.TemporaryDirectory() as directory:
             courses = Path(directory)
