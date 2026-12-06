@@ -5,10 +5,12 @@ const vm = require("node:vm");
 
 function createHarness({ readGate = null, postGate = null, frame = null } = {}) {
   const stored = {};
+  const settings = { autosave: true, course: "" };
   const timers = new Map();
   const reads = [];
   const requests = [];
   let timerId = 0;
+  let onMessage;
   const listener = { addListener() {} };
   const chrome = {
     storage: {
@@ -16,7 +18,7 @@ function createHarness({ readGate = null, postGate = null, frame = null } = {}) 
         get: async () => ({ ...stored }),
         set: async (values) => Object.assign(stored, values),
       },
-      local: { get: async () => ({ autosave: true }), set: async () => {} },
+      local: { get: async () => ({ ...settings }), set: async (values) => Object.assign(settings, values) },
     },
     scripting: {
       executeScript: async ({ target, func }) => {
@@ -29,7 +31,7 @@ function createHarness({ readGate = null, postGate = null, frame = null } = {}) 
     },
     action: { setBadgeText: async () => {}, setBadgeBackgroundColor: async () => {} },
     tabs: { onUpdated: listener, onRemoved: listener },
-    runtime: { onMessage: listener },
+    runtime: { onMessage: { addListener: (callback) => { onMessage = callback; } } },
   };
   const context = vm.createContext({
     chrome,
@@ -42,7 +44,9 @@ function createHarness({ readGate = null, postGate = null, frame = null } = {}) 
     clearTimeout: (id) => timers.delete(id),
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../extension/background.js"), "utf8"), context);
-  return { context, reads, requests, stored, timers };
+  return { context, reads, requests, stored, timers,
+    setReadGate: (gate) => { readGate = gate; },
+    send: (message) => new Promise((resolve) => onMessage(message, {}, resolve)) };
 }
 
 async function runTimers(timers) {
@@ -69,6 +73,36 @@ async function main() {
   assert.equal(sections.requests.length, 4, "the updated section must be autosaved");
   assert.equal(sections.requests[3].body.save, true);
   assert.equal(sections.requests[3].body.section_title, "Routers");
+
+  const disabled = createHarness();
+  await disabled.context.startFollowing(1);
+  await disabled.send({ type: "settings", autosave: false });
+  await runTimers(disabled.timers);
+  assert.equal(disabled.requests.length, 1, "disabling auto-save must cancel a queued save");
+  await disabled.send({ type: "saveNow", tabId: 1 });
+  assert.equal(disabled.requests[1].body.save, true, "manual saves must still work");
+
+  const reading = createHarness();
+  await reading.context.startFollowing(1);
+  let finishAutoRead;
+  reading.setReadGate(new Promise((resolve) => { finishAutoRead = resolve; }));
+  const autoSave = runTimers(reading.timers);
+  while (reading.reads.length < 2) await new Promise((resolve) => setImmediate(resolve));
+  await reading.send({ type: "settings", autosave: false });
+  await reading.send({ type: "settings", autosave: true });
+  finishAutoRead();
+  await autoSave;
+  assert.equal(reading.requests.length, 1, "disabling auto-save must cancel an in-flight read even if re-enabled");
+
+  let finishSync;
+  const syncing = createHarness({ postGate: new Promise((resolve) => { finishSync = resolve; }) });
+  const sync = syncing.context.startFollowing(1);
+  while (!syncing.requests.length) await new Promise((resolve) => setImmediate(resolve));
+  await syncing.send({ type: "settings", autosave: false });
+  finishSync();
+  await sync;
+  await runTimers(syncing.timers);
+  assert.equal(syncing.requests.length, 1, "a sync started before disabling must not schedule a save");
 
   const stopped = createHarness();
   await stopped.context.startFollowing(1);

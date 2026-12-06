@@ -144,7 +144,7 @@ function sbObserve() {
 }
 
 // ---------- background logic ----------
-let pushTimer = null, saveTimer = null, lastHash = "", followGeneration = 0;
+let pushTimer = null, saveTimer = null, lastHash = "", followGeneration = 0, autoSaveGeneration = 0;
 
 function hash(s) { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return String(h); }
 
@@ -171,8 +171,9 @@ async function badge(tabId, text, color) {
   try { await chrome.action.setBadgeText({ tabId, text }); if (color) await chrome.action.setBadgeBackgroundColor({ tabId, color }); } catch (e) {}
 }
 
-async function push(tabId, { save = false, force = false } = {}) {
+async function push(tabId, { save = false, force = false, automatic = false } = {}) {
   const generation = followGeneration;
+  const autoGeneration = autoSaveGeneration;
   let data;
   try { data = await readTab(tabId); }
   catch (e) {
@@ -186,6 +187,7 @@ async function push(tabId, { save = false, force = false } = {}) {
   if (!changed && !save && !force) return;
   const { autosave = false, course = "" } = await local.get(["autosave", "course"]);
   if (generation !== followGeneration) return;
+  if (automatic && (!autosave || autoGeneration !== autoSaveGeneration)) return;
   try {
     const r = await fetch(`${SERVER}/api/page`, { method: "POST", headers: HEADERS,
       body: JSON.stringify({ ...data, save, course: course || null }) });
@@ -199,8 +201,8 @@ async function push(tabId, { save = false, force = false } = {}) {
     await badge(tabId, "ON", "#2e9d62");
     if (generation !== followGeneration) return;
     if (changed) clearTimeout(saveTimer);
-    if (autosave && changed && !save && !body.activity && data.text.length > 800) { // save settled lessons, not labs
-      saveTimer = setTimeout(() => push(tabId, { save: true }), 8000);
+    if (autosave && autoGeneration === autoSaveGeneration && changed && !save && !body.activity && data.text.length > 800) { // save settled lessons, not labs
+      saveTimer = setTimeout(() => push(tabId, { save: true, automatic: true }), 8000);
     }
     return body;
   } catch (e) {
@@ -284,6 +286,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case "saveNow":
         return reply(await push(msg.tabId, { save: true, force: true }) || {});
       case "settings":
+        if (!msg.autosave) {
+          autoSaveGeneration++;
+          clearTimeout(saveTimer);
+        }
         await local.set({ autosave: !!msg.autosave, course: msg.course || "" });
         return reply({ ok: true });
     }
