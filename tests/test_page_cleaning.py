@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from studybuddy import page
 
@@ -126,6 +127,54 @@ class PageCleaningTest(unittest.TestCase):
             self.assertEqual(replaced, [old])
             self.assertTrue(saved.exists())
             self.assertFalse(old.exists())
+
+    def test_lesson_body_metadata_does_not_replace_unrelated_pages(self):
+        page.clear()
+        self.addCleanup(page.clear)
+        for body_header in ("Source: https://example.test/other", "Section: 1.1.2"):
+            with self.subTest(body_header=body_header), tempfile.TemporaryDirectory() as directory:
+                courses = Path(directory)
+                text = body_header + "\n" + "A lesson about computer networks. " * 10
+                page.set_page("https://example.test/original", "Original lesson", text)
+                original, _ = page.save_to_course(courses, "networking")
+
+                page.set_page("https://example.test/other", "Other lesson",
+                              "A different lesson about routers. " * 10,
+                              section="1.1.2" if body_header.startswith("Section:") else "",
+                              section_title="Switches")
+                _, replaced = page.save_to_course(courses, "networking")
+                self.assertEqual(replaced, [])
+                self.assertIn(text.strip(), original.read_text(encoding="utf-8"))
+
+    def test_real_section_still_replaces_renamed_lesson(self):
+        page.clear()
+        self.addCleanup(page.clear)
+        with tempfile.TemporaryDirectory() as directory:
+            courses = Path(directory)
+            text = "Section: 1.1.2\n" + "A lesson about computer networks. " * 10
+            page.set_page("https://example.test/lesson", "Lesson", text,
+                          section="1.1.1", section_title="Original")
+            original, _ = page.save_to_course(courses, "networking")
+
+            page.set_page("https://example.test/lesson", "Lesson", text,
+                          section="1.1.1", section_title="Updated")
+            updated, replaced = page.save_to_course(courses, "networking")
+            self.assertEqual(replaced, [original])
+            self.assertFalse(original.exists())
+            self.assertTrue(updated.exists())
+
+    def test_resaving_body_metadata_keeps_the_original_header(self):
+        page.clear()
+        self.addCleanup(page.clear)
+        with tempfile.TemporaryDirectory() as directory:
+            courses = Path(directory)
+            text = "Source: https://example.test/other\n" + "A lesson about networks. " * 10
+            page.set_page("https://example.test/original", "Original lesson", text)
+            saved, _ = page.save_to_course(courses, "networking")
+            with patch.object(Path, "write_text", side_effect=AssertionError("unexpected rewrite")):
+                saved_again, replaced = page.save_to_course(courses, "networking")
+            self.assertEqual(saved_again, saved)
+            self.assertEqual(replaced, [])
 
     def test_canonical_keeps_other_query_parameters(self):
         self.assertEqual(

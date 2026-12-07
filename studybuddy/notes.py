@@ -37,19 +37,8 @@ def _section_key(sec: str) -> tuple:
 
 def _page_header(path: Path) -> tuple[str, str]:
     """(title, source_url) from a saved page's markdown header."""
-    title, url = path.stem, ""
-    try:
-        with path.open(encoding="utf-8") as f:
-            for i, line in enumerate(f):
-                if i == 0 and line.startswith("# "):
-                    title = line[2:].strip()
-                elif line.startswith("Source: "):
-                    url = line[8:].strip()
-                if i > 6:
-                    break
-    except OSError:
-        pass
-    return title, url
+    header = page._header(path)
+    return header.get("title", path.stem), header.get("source_url", "")
 
 
 def list_notes(conn: Conn, courses_dir: Path, course: str) -> list[dict]:

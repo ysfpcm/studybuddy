@@ -58,6 +58,13 @@ def test_note_text_rejects_sibling_path(conn, tmp_path):
         notes.note_text(conn, tmp_path / "courses", "net101", "../net101-other/secret.md")
 
 
+def test_saved_note_source_comes_from_header_not_lesson(tmp_path):
+    saved = tmp_path / "lesson.md"
+    saved.write_text("# Original lesson\n\nSource: https://example.test/original?nonce=123\n"
+                     "Saved: today\n\nSource: https://example.test/other\nLesson text", encoding="utf-8")
+    assert notes._page_header(saved) == ("Original lesson", "https://example.test/original?nonce=123")
+
+
 def test_resaving_unchanged_page_does_not_rewrite_note(tmp_path):
     from studybuddy import page
     root = tmp_path / "courses"
