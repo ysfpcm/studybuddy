@@ -229,13 +229,21 @@ def _header(path: Path) -> dict:
     info = {}
     try:
         with path.open(encoding="utf-8") as f:
-            for i, line in enumerate(f):
+            title = f.readline()
+            if title.startswith("# "):
+                info["title"] = title[2:].strip()
+            line = f.readline()
+            if not line.strip():
+                line = f.readline()
+            for _ in range(9):
+                if not line.strip():
+                    break
                 if line.startswith("Source: "):
-                    info["source"] = canonical(line[8:].strip())
+                    info["source_url"] = line[8:].strip()
+                    info["source"] = canonical(info["source_url"])
                 elif line.startswith("Section: "):
                     info["section"] = line[9:].strip()
-                if i > 8:
-                    break
+                line = f.readline()
     except OSError:
         pass
     return info
